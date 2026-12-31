@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 import type { RunEvent } from "../../src/agent/events.ts";
 import { ModelError } from "../../src/agent/model.ts";
 import { type RunOptions, runGoal } from "../../src/agent/run.ts";
@@ -253,6 +253,20 @@ describe.concurrent("a run", { retry: 1 }, () => {
         cancelled: Effect.sleep("3 seconds"),
       });
       expect(outcome).toMatchObject({ status: "cancelled", sources: [] });
+
+      // The API may charge for an answer that nobody waited for.
+      const stopWhenAsked = Effect.fnUntraced(function* (...before: Script) {
+        const asked = yield* Deferred.make<void>();
+        const silence = Effect.andThen(Deferred.succeed(asked, undefined), Effect.never);
+        return yield* play(() => [...before, silence], { cancelled: Deferred.await(asked) });
+      });
+      const early = yield* stopWhenAsked();
+      expect(early.outcome).toMatchObject({ status: "cancelled", steps: 1 });
+      expect(early.outcome.dollars).toBeCloseTo(0.035, 6);
+      const costly = { ...tools(browse("list_tabs")), usage: { output_tokens: 200_000 } };
+      const late = yield* stopWhenAsked(costly);
+      expect(late.outcome).toMatchObject({ status: "cancelled", steps: 2 });
+      expect(late.outcome.dollars).toBeCloseTo(0.2002, 6);
     }),
   );
 
@@ -261,7 +275,28 @@ describe.concurrent("a run", { retry: 1 }, () => {
       const failed = yield* play(() => [
         Effect.fail(new ModelError({ message: "Claude is busy.", cause: "secret detail" })),
       ]);
-      expect(failed.outcome).toMatchObject({ status: "error", answer: "Claude is busy." });
+      expect(failed.outcome).toMatchObject({
+        status: "error",
+        answer: "Claude is busy.",
+      });
+      // Without a clear refusal the API may still charge for the request.
+      expect(failed.outcome.dollars).toBeCloseTo(0.035, 6);
+      let calls = 0;
+      const cutOff = Effect.suspend(() => {
+        calls += 1;
+        return Effect.fail(new ModelError({ message: "Cut off.", free: false }));
+      });
+      const again = yield* play(() => [cutOff, finish("not_possible", "No.")]);
+      expect(again.outcome).toMatchObject({ status: "not_possible", steps: 1 });
+      expect(again.outcome.dollars).toBeGreaterThan(0.035);
+      const given = yield* play(() => [cutOff]);
+      expect(given.outcome).toMatchObject({ status: "error", answer: "Cut off." });
+      expect(given.outcome.dollars).toBeCloseTo(0.07, 6);
+      expect(calls).toBe(3);
+      const refused = yield* play(() => [
+        Effect.fail(new ModelError({ message: "No.", free: true })),
+      ]);
+      expect(refused.outcome.dollars).toBeCloseTo(0, 6);
       const cut = yield* play(() => [{ stop_reason: "max_tokens" }]);
       expect(cut.outcome.status).toBe("error");
       const silent = yield* play(() => [{ content: [say("Done!")] }]);

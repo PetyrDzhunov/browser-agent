@@ -3,15 +3,16 @@ import type {
   BetaMessageParam,
   BetaToolResultBlockParam,
   BetaToolUseBlock,
+  BetaUsage,
 } from "@anthropic-ai/sdk/resources/beta";
 import { Data, Effect, Schema } from "effect";
 import { type AgentBrowser, openBrowser } from "../browser/browser.ts";
 import { BrowserToolset } from "../browser/toolset.ts";
 import type { ProxyOptions } from "../safety/proxy.ts";
 import { checkAnswer } from "./check.ts";
-import { costOf } from "./cost.ts";
+import { costOf, guessCost, MAX_TOKENS } from "./cost.ts";
 import { describe, type Outcome, type RunEvent, type Status } from "./events.ts";
-import { Model, type ModelRequest } from "./model.ts";
+import { Model, type ModelError, type ModelRequest } from "./model.ts";
 import { Pages } from "./pages.ts";
 import { Finish, finishTool, systemPrompt, webSearch } from "./prompt.ts";
 
@@ -53,8 +54,32 @@ const work = Effect.fnUntraced(function* (
   const pages = new Pages();
   const today = new Date().toISOString().slice(0, 10);
   const messages: BetaMessageParam[] = [{ role: "user", content: options.goal }];
+  let lastCost = 0;
+  /**
+   * Counts a guess until the real cost is known, so that a stopped run is not free of charge. A
+   * request that broke off is sent once more, and its guess stays counted.
+   */
+  const paid = <A extends { readonly usage: BetaUsage }, R>(
+    call: Effect.Effect<A, ModelError, R>,
+  ) => Effect.retry(payOnce(call), { while: ({ free }) => free === false, times: 1 });
+  const payOnce = Effect.fnUntraced(function* <A extends { readonly usage: BetaUsage }, R>(
+    call: Effect.Effect<A, ModelError, R>,
+  ) {
+    const guess = guessCost(model.name, lastCost);
+    spent.dollars += guess;
+    const reply = yield* call.pipe(
+      Effect.tapError(({ free }) =>
+        Effect.sync(() => {
+          if (free) spent.dollars -= guess;
+        }),
+      ),
+    );
+    lastCost = costOf(model.name, reply.usage);
+    spent.dollars += lastCost - guess;
+    return reply;
+  });
   const request: ModelRequest = {
-    max_tokens: 8_000,
+    max_tokens: MAX_TOKENS,
     system: systemPrompt(today),
     tools: [webSearch, finishTool, toolset.toJSON()],
     messages,
@@ -98,8 +123,7 @@ const work = Effect.fnUntraced(function* (
     if (spent.dollars >= options.maxDollars) return ending("limit_reached", OVER_BUDGET);
     const read = pages.collect(sources);
     const claim = { goal: options.goal, answer, sources: read };
-    const { confirmed, reason, usage } = yield* checkAnswer(claim, today);
-    spent.dollars += costOf(model.name, usage);
+    const { confirmed, reason } = yield* paid(checkAnswer(claim, today));
     yield* options.emit({ type: "check", confirmed, reason });
     if (!confirmed) return ending("not_confirmed", reason);
     return ending(
@@ -163,8 +187,7 @@ const work = Effect.fnUntraced(function* (
       return ending("limit_reached", OVER_BUDGET);
     }
     spent.steps += 1;
-    const reply = yield* model.reply({ ...request, messages: [...messages] });
-    spent.dollars += costOf(model.name, reply.usage);
+    const reply = yield* paid(model.reply({ ...request, messages: [...messages] }));
     // An empty message is refused by the API, and there is nothing in it to remember.
     if (reply.content.length > 0) {
       messages.push({ role: "assistant", content: reply.content as BetaContentBlockParam[] });

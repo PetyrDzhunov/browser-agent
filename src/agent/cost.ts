@@ -8,6 +8,9 @@ interface Price {
 }
 
 const DOLLARS_PER_SEARCH = 0.01;
+/** Limits of one request to the model. */
+export const MAX_TOKENS = 8_000;
+export const MAX_SEARCHES = 3;
 /** From this prompt length on, Haiku costs five times as much. */
 const HAIKU_LONG_PROMPT = 100_000;
 
@@ -34,6 +37,17 @@ const tokenCost = (model: string, price: Price, usage: Usage): number => {
     usage.output_tokens * price.output;
   return (tokens * factor) / 1_000_000;
 };
+
+/**
+ * Counted for an answer that we did not get, because the API may still charge for it. It is a high
+ * guess: a stopped run must not look cheaper than it was.
+ */
+export const guessCost = (model: string, lastCost: number): number =>
+  Math.max(
+    lastCost,
+    costOf(model, { input_tokens: 10_000, output_tokens: MAX_TOKENS }) +
+      MAX_SEARCHES * DOLLARS_PER_SEARCH,
+  );
 
 /** What one answer of the model cost, in dollars. */
 export const costOf = (model: string, usage: Usage): number => {

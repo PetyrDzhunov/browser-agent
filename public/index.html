@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Browser Agent</title>
+    <meta name="description" content="Give it a goal and watch it browse the web until the goal is met." />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <main>
+      <section class="band stage">
+        <header>
+          <h1>Give it a goal. Watch it browse.</h1>
+          <p>
+            An AI agent opens a real browser, reads the pages it needs and shows you the answer with
+            its sources.
+          </p>
+        </header>
+
+        <form id="form">
+          <label for="goal">Your goal</label>
+          <div class="ask">
+            <input id="goal" name="goal" minlength="3" maxlength="500" required autocomplete="off"
+              placeholder="What do you want to find out?" />
+            <button id="start" type="submit">Start</button>
+            <button id="stop" type="button" hidden>Stop</button>
+          </div>
+          <fieldset class="examples" id="examples" aria-label="Example goals"></fieldset>
+        </form>
+
+        <figure class="window">
+          <figcaption id="address">The agent's browser</figcaption>
+          <div class="view">
+            <svg id="idle" viewBox="0 0 640 480" role="img" aria-label="Drawing of a web page with one line marked by a pointer">
+              <rect width="640" height="480" fill="#fff" />
+              <rect width="640" height="112" fill="#e6f5c8" />
+              <circle cx="560" cy="112" r="74" fill="#ff6f59" />
+              <path d="M320 112 412 34l58 52 34-26 58 52z" fill="#00463c" />
+              <path d="M412 34v78h92z" fill="#00352d" />
+              <rect x="48" y="146" width="300" height="26" rx="4" fill="#00463c" />
+              <g fill="#d5ddda">
+                <rect x="48" y="196" width="520" height="12" rx="4" />
+                <rect x="48" y="220" width="470" height="12" rx="4" />
+                <rect x="48" y="300" width="500" height="12" rx="4" />
+                <rect x="48" y="324" width="390" height="12" rx="4" />
+                <rect x="48" y="348" width="455" height="12" rx="4" />
+                <rect x="48" y="396" width="520" height="12" rx="4" />
+                <rect x="48" y="420" width="310" height="12" rx="4" />
+              </g>
+              <rect x="40" y="246" width="372" height="36" rx="6" fill="#e6f5c8" />
+              <rect x="48" y="258" width="350" height="12" rx="4" fill="#00463c" />
+              <path d="m396 262 10 50 13-15 20 1z" fill="#ff6f59" stroke="#fff" stroke-width="4" stroke-linejoin="round" />
+            </svg>
+            <img id="screen" alt="" hidden />
+          </div>
+        </figure>
+
+        <section class="log" aria-labelledby="status">
+          <div aria-live="polite">
+            <h2 id="status">Ready</h2>
+            <p id="detail">Pick an example or write your own goal.</p>
+            <div id="result" hidden>
+              <p id="answer"></p>
+              <ul id="sources"></ul>
+              <p id="numbers"></p>
+            </div>
+          </div>
+          <button id="replay" type="button" hidden>Watch a recorded run</button>
+          <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: the list scrolls, also with a keyboard. -->
+          <ol id="steps" tabindex="0" aria-label="Steps" hidden></ol>
+        </section>
+      </section>
+
+      <section class="band facts">
+        <h2>What happens when you press Start</h2>
+        <dl>
+          <div>
+            <dt>Claude picks each step</dt>
+            <dd>It searches, opens pages, clicks and reads until it can answer.</dd>
+          </div>
+          <div>
+            <dt>It only searches and reads</dt>
+            <dd>It cannot sign in, buy anything or send a form with your data.</dd>
+          </div>
+          <div>
+            <dt>A second look at the answer</dt>
+            <dd>A separate call compares the answer with the pages. If they disagree, it says so.</dd>
+          </div>
+          <div>
+            <dt>Every run has limits</dt>
+            <dd>Steps, time and cost are capped, for each run and for the whole day.</dd>
+          </div>
+        </dl>
+        <p>
+          AI can make mistakes, so check the sources. Don't enter anything private.
+          <a href="https://github.com/PetyrDzhunov/browser-agent">Read the code on GitHub</a>
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

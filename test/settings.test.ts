@@ -15,6 +15,9 @@ it.effect("uses the defaults when only the key is set", () =>
       maxSteps: 20,
       maxRunSeconds: 180,
       maxRunDollars: 0.1,
+      runsPerDay: 4,
+      onRender: false,
+      dollarsPerDay: 0.5,
       port: 3000,
     });
     expect(Redacted.value(loaded.apiKey)).toBe("test-key");
@@ -36,6 +39,9 @@ it.effect("reads every setting from its variable", () =>
       MAX_STEPS: "1",
       MAX_RUN_SECONDS: "60",
       MAX_RUN_DOLLARS: "0.5",
+      RUNS_PER_DAY: "2",
+      DOLLARS_PER_DAY: "1.5",
+      RENDER: "true",
       PORT: "8080",
     });
     expect(loaded).toMatchObject({
@@ -43,6 +49,9 @@ it.effect("reads every setting from its variable", () =>
       maxSteps: 1,
       maxRunSeconds: 60,
       maxRunDollars: 0.5,
+      runsPerDay: 2,
+      dollarsPerDay: 1.5,
+      onRender: true,
       port: 8080,
     });
   }),
@@ -66,11 +75,16 @@ it.effect.each(limits)("refuses %s=%s", ([name, value]) =>
   }),
 );
 
-it.effect.each([{ AGENT_MODEL: "claude-unknown" }, { MAX_RUN_DOLLARS: "0" }])(
-  "refuses a model without a price and a run without a budget: %o",
-  (env) =>
-    Effect.gen(function* () {
-      const error = yield* Effect.flip(load({ ANTHROPIC_API_KEY: "test-key", ...env }));
-      expect(String(error)).toContain(Object.keys(env)[0]);
-    }),
+it.effect.each([
+  { AGENT_MODEL: "claude-unknown" },
+  { MAX_RUN_DOLLARS: "0" },
+  { RUNS_PER_DAY: "0" },
+  { RUNS_PER_DAY: "2.5" },
+  { RUNS_PER_DAY: "many" },
+  { DOLLARS_PER_DAY: "0" },
+])("refuses a model without a price and useless limits: %o", (env) =>
+  Effect.gen(function* () {
+    const error = yield* Effect.flip(load({ ANTHROPIC_API_KEY: "test-key", ...env }));
+    expect(String(error)).toContain(Object.keys(env)[0]);
+  }),
 );

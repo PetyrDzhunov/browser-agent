@@ -1,0 +1,312 @@
+@font-face {
+  font-family: "Inter Tight";
+  src: url("/fonts/inter-tight.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --green: #00463c;
+  --deep: #00352d;
+  --lime: #e6f5c8;
+  --coral: #ff6f59;
+}
+
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+[hidden] {
+  /* biome-ignore lint/complexity/noImportantStyles: "hidden" must win over any layout. */
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  background: #fff;
+  color: #10231f;
+  font:
+    16px / 1.5 "Inter Tight",
+    system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+
+h1,
+h2,
+p,
+ol,
+ul,
+dl,
+dd,
+figure {
+  margin: 0;
+  padding: 0;
+}
+
+.band {
+  padding: clamp(24px, 3.5vw, 48px) max(16px, calc((100% - 1240px) / 2), 4vw);
+}
+
+.stage {
+  background: var(--green);
+  color: #fff;
+  display: grid;
+  gap: 24px;
+}
+
+h1 {
+  font-size: clamp(32px, 4.4vw, 52px);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+header p {
+  margin-top: 10px;
+  max-width: 62ch;
+  font-size: 17px;
+}
+
+fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+label {
+  display: block;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.ask,
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+input {
+  flex: 1 1 260px;
+  height: 52px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 8px;
+  background: #fff;
+  color: #10231f;
+  font: inherit;
+  font-size: 17px;
+}
+
+input:disabled {
+  background: #dfe8e5;
+}
+
+button {
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--lime);
+  color: var(--deep);
+  font: inherit;
+  font-weight: 650;
+  text-align: start;
+  cursor: pointer;
+}
+
+.ask button {
+  flex: 0 0 auto;
+  padding-inline: 28px;
+  font-size: 17px;
+}
+
+#stop {
+  background: var(--coral);
+}
+
+.examples {
+  margin-top: 12px;
+}
+
+.examples button {
+  background: var(--deep);
+  color: #fff;
+  font-weight: 500;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+button:hover:enabled {
+  filter: brightness(1.1);
+}
+
+:focus-visible {
+  outline: 3px solid var(--coral);
+  outline-offset: 3px;
+}
+
+.window {
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--deep);
+  align-self: start;
+}
+
+figcaption {
+  padding: 10px 16px;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.view {
+  aspect-ratio: 4 / 3;
+  background: #fff;
+}
+
+.view > * {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.log {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 16px;
+}
+
+.log > div,
+#steps {
+  width: 100%;
+}
+
+h2 {
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.busy #status::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-inline-end: 10px;
+  border-radius: 50%;
+  background: var(--coral);
+  animation: pulse 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes pulse {
+  to {
+    opacity: 0.25;
+  }
+}
+
+#result {
+  margin-top: 12px;
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--lime);
+  color: var(--deep);
+}
+
+#result.failed {
+  background: #ffe3de;
+}
+
+#answer {
+  font-size: 18px;
+  font-weight: 600;
+  white-space: pre-line;
+}
+
+#sources {
+  margin-top: 8px;
+  padding-inline-start: 20px;
+}
+
+.facts a {
+  color: var(--green);
+  font-weight: 650;
+}
+
+#sources a {
+  color: inherit;
+  display: inline-block;
+  padding-block: 4px;
+}
+
+#numbers {
+  margin-top: 8px;
+  font-size: 14px;
+}
+
+#steps {
+  flex: 1 1 0;
+  min-height: 200px;
+  overflow-y: auto;
+  padding-inline-start: 28px;
+  font-size: 15px;
+}
+
+#steps li {
+  padding-block: 5px;
+}
+
+#steps .note {
+  counter-increment: list-item 0;
+  list-style: none;
+  color: #c4d8d3;
+}
+
+#steps .failed::after {
+  content: " (did not work)";
+  color: #ffb3a6;
+}
+
+.facts dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 24px 32px;
+  margin-block: 20px 28px;
+}
+
+dt {
+  font-size: 18px;
+  font-weight: 650;
+}
+
+@media (min-width: 900px) {
+  .stage {
+    grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  }
+
+  header,
+  form {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 899px) {
+  #steps {
+    flex: none;
+    max-height: 320px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .busy #status::before {
+    animation: none;
+  }
+}

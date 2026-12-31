@@ -39,7 +39,31 @@ it.live("explains a refused key without details", () =>
       response.writeHead(401, { "content-type": "application/json" });
       response.end(JSON.stringify({ type: "error", error: { type: "x", message: "detail" } }));
     });
-    expect((yield* Effect.flip(reply)).message).toBe("Claude refused the API key.");
+    expect(yield* Effect.flip(reply)).toMatchObject({
+      message: "Claude refused the API key.",
+      free: true,
+    });
+  }),
+);
+
+it.live("asks again when Claude is overloaded", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const reply = yield* ask((_, response) => {
+      calls += 1;
+      response.statusCode = calls === 1 ? 529 : 200;
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ type: "message", content: [], stop_reason: "end_turn" }));
+    });
+    expect((yield* reply).stop_reason).toBe("end_turn");
+    expect(calls).toBe(2);
+  }),
+);
+
+it.live("does not call a broken connection free", () =>
+  Effect.gen(function* () {
+    const reply = yield* ask((request) => request.socket.destroy());
+    expect(yield* Effect.flip(reply)).toMatchObject({ free: false });
   }),
 );
 

@@ -14,6 +14,10 @@ export const settings = Config.all({
   maxSteps: Config.schema(PositiveInt, "MAX_STEPS").pipe(Config.withDefault(20)),
   maxRunSeconds: Config.schema(PositiveInt, "MAX_RUN_SECONDS").pipe(Config.withDefault(180)),
   maxRunDollars: Config.schema(PositiveNumber, "MAX_RUN_DOLLARS").pipe(Config.withDefault(0.1)),
+  runsPerDay: Config.schema(PositiveInt, "RUNS_PER_DAY").pipe(Config.withDefault(4)),
+  dollarsPerDay: Config.schema(PositiveNumber, "DOLLARS_PER_DAY").pipe(Config.withDefault(0.5)),
+  /** Render sets this variable on its servers. */
+  onRender: Config.Boolean("RENDER").pipe(Config.withDefault(false)),
   port: Config.Port("PORT").pipe(Config.withDefault(3000)),
 });
 
