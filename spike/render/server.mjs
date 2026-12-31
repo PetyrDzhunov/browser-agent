@@ -66,6 +66,13 @@ async function visit(browser, url) {
 async function measure() {
   const started = Date.now();
   report.memoryBeforeMb = await memoryNow();
+  report.sandbox = await chromium
+    .launch({ chromiumSandbox: true })
+    .then((opened) => opened.close())
+    .then(
+      () => "works",
+      (error) => String(error).slice(0, 600),
+    );
   const browser = await chromium.launch({ args: ["--disable-dev-shm-usage", "--disable-gpu"] });
   report.launchMs = Date.now() - started;
   for (const url of PAGES) report.pages.push(await visit(browser, url));
