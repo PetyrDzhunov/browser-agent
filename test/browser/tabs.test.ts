@@ -135,6 +135,20 @@ describe.concurrent("tabs and stuck pages", { retry: 1 }, () => {
     }),
   );
 
+  it.live("knows which page a text came from, and whether the page answered with an error", () =>
+    Effect.gen(function* () {
+      const { browser, home } = yield* start;
+      yield* browser.navigate(`${home}/flaky#part`);
+      yield* browser.pageText();
+      expect(yield* browser.takeReads).toMatchObject([{ url: `${home}/flaky#part`, failed: true }]);
+      yield* browser.navigate("reload");
+      expect(yield* browser.tabs).toMatchObject([{ failed: false }]);
+
+      yield* browser.find("nothing like this");
+      expect(yield* browser.takeReads).toEqual([]);
+    }),
+  );
+
   it.live("closes Chromium when the scope ends", () =>
     Effect.gen(function* () {
       const kept = yield* Effect.scoped(

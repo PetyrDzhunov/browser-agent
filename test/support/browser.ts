@@ -37,6 +37,8 @@ export const start = Effect.gen(function* () {
   const requests: string[] = [];
   const site = yield* testServer((request, response) => {
     const url = request.url ?? "";
+    // The first visit fails, the next ones work.
+    if (url === "/flaky" && !requests.includes(url)) response.statusCode = 503;
     requests.push(url);
     response.setHeader("content-type", "text/html");
     response.end(pages[url.split("?")[0] ?? ""] ?? `<title>Results</title>${url}`);

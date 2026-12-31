@@ -32,6 +32,11 @@ export const tools = (...content: BetaMessage["content"]): Reply => ({
 export const finish = (status: string, answer: string, ...sources: string[]) =>
   tools(use("finish", { status, answer, sources }));
 
+/** The answer of the separate check. */
+export const verdict = (confirmed: boolean, reason: string): Reply => ({
+  content: [say(JSON.stringify({ reason, confirmed }))],
+});
+
 /** Plays a script instead of asking Claude. The last step repeats. Records every request. */
 export const scripted = (...steps: Step[]) => {
   const requests: ModelRequest[] = [];

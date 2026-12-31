@@ -7,11 +7,12 @@ import type {
 import { Data, Effect, Schema } from "effect";
 import { type AgentBrowser, openBrowser } from "../browser/browser.ts";
 import { BrowserToolset } from "../browser/toolset.ts";
-import { isWebUrl } from "../safety/browser-rules.ts";
 import type { ProxyOptions } from "../safety/proxy.ts";
+import { checkAnswer } from "./check.ts";
 import { costOf } from "./cost.ts";
 import { describe, type Outcome, type RunEvent, type Status } from "./events.ts";
 import { Model, type ModelRequest } from "./model.ts";
+import { Pages } from "./pages.ts";
 import { Finish, finishTool, systemPrompt, webSearch } from "./prompt.ts";
 
 export interface RunOptions {
@@ -32,22 +33,14 @@ class ToolCrash extends Data.TaggedError("ToolCrash")<{ readonly cause: unknown 
 
 const SKIPPED = "Not executed: an earlier action in this turn failed.";
 const MAX_REMINDERS = 2;
+const MAX_SOURCES = 5;
+const OVER_BUDGET = "The run used up its budget.";
 
 const ending = (status: Status, answer: string, sources: ReadonlyArray<string> = []): Ending => ({
   status,
   answer,
   sources,
 });
-
-/**
- * The same page can be written with or without a fragment or a last slash. Sources end up as links,
- * so "javascript:" and misleading ones such as "https://trusted.com@evil.com" are no pages.
- */
-const pageKey = (url: string): string | undefined => {
-  const parsed = URL.parse(url);
-  if (!parsed || !isWebUrl(url) || parsed.username || parsed.password) return undefined;
-  return `${parsed.host}${parsed.pathname.replace(/\/$/, "")}${parsed.search}`;
-};
 
 /** Asks Claude for the next step until the run has an ending. */
 const work = Effect.fnUntraced(function* (
@@ -57,15 +50,12 @@ const work = Effect.fnUntraced(function* (
 ) {
   const model = yield* Model;
   const toolset = new BrowserToolset(browser);
-  const opened = new Set<string | undefined>();
-  const isOpened = (url: string) => {
-    const key = pageKey(url);
-    return key !== undefined && opened.has(key);
-  };
+  const pages = new Pages();
+  const today = new Date().toISOString().slice(0, 10);
   const messages: BetaMessageParam[] = [{ role: "user", content: options.goal }];
   const request: ModelRequest = {
     max_tokens: 8_000,
-    system: systemPrompt(new Date().toISOString().slice(0, 10)),
+    system: systemPrompt(today),
     tools: [webSearch, finishTool, toolset.toJSON()],
     messages,
     output_config: { effort: "medium" },
@@ -92,16 +82,7 @@ const work = Effect.fnUntraced(function* (
     });
     const ok = result.is_error !== true;
     yield* options.emit({ type: "action", text: describe(call.name, call.input), ok });
-    if (ok) {
-      const tabs = yield* browser.tabs;
-      for (const { url, failed } of tabs) if (!failed) opened.add(pageKey(url));
-      // The page may have sent the browser on, so the address Claude knows counts as well.
-      const { url, tab_id } = call.input as { url?: unknown; tab_id?: unknown };
-      const tab = tabs.find(({ id, active }) => (tab_id ? id === tab_id : active));
-      if (call.name === "navigate" && typeof url === "string" && tab?.failed === false) {
-        opened.add(pageKey(/^https?:/i.test(url) ? url : `https://${url}`));
-      }
-    }
+    if (ok) pages.record(call, yield* browser.tabs, yield* browser.takeReads);
     return result;
   });
 
@@ -111,6 +92,51 @@ const work = Effect.fnUntraced(function* (
     if (!active?.url.startsWith("http")) return;
     yield* options.emit({ type: "screen", url: active.url, jpeg: yield* browser.screenshot() });
   }).pipe(Effect.ignore);
+
+  /** A second look by a model call that did not see the run. The agent gets no second attempt. */
+  const confirm = Effect.fnUntraced(function* (answer: string, sources: ReadonlyArray<string>) {
+    if (spent.dollars >= options.maxDollars) return ending("limit_reached", OVER_BUDGET);
+    const read = pages.collect(sources);
+    const claim = { goal: options.goal, answer, sources: read };
+    const { confirmed, reason, usage } = yield* checkAnswer(claim, today);
+    spent.dollars += costOf(model.name, usage);
+    yield* options.emit({ type: "check", confirmed, reason });
+    if (!confirmed) return ending("not_confirmed", reason);
+    return ending(
+      "met",
+      answer,
+      read.map(({ url }) => url),
+    );
+  });
+
+  /** Why a met goal cannot be checked yet, in words for the visitor and for Claude. */
+  const missing = (sources: ReadonlyArray<string>): [string, string] | undefined => {
+    if (sources.length === 0) {
+      return [
+        "The agent named no page that shows the answer.",
+        "A met goal needs at least one source that you opened in this run.",
+      ];
+    }
+    if (sources.length > MAX_SOURCES) {
+      return [
+        "The agent named too many pages.",
+        `Name at most ${MAX_SOURCES} sources, the ones that show the answer best.`,
+      ];
+    }
+    const unopened = sources.filter((source) => !pages.isOpened(source));
+    if (unopened.length > 0) {
+      return [
+        "The agent named pages that it did not open.",
+        `Not opened in this run: ${unopened.join(", ")}. Open them, or name the pages you did open.`,
+      ];
+    }
+    const unread = sources.filter((source) => !pages.isRead(source));
+    if (unread.length === 0) return undefined;
+    return [
+      "The agent did not read the pages that it named.",
+      `Not read in this run: ${unread.join(", ")}. Read the part with the answer with get_page_text or find.`,
+    ];
+  };
 
   let reminders = 0;
   /** Corrects Claude, but not for ever. */
@@ -134,7 +160,7 @@ const work = Effect.fnUntraced(function* (
       return ending("limit_reached", `The run used all of its ${options.maxSteps} steps.`);
     }
     if (spent.dollars >= options.maxDollars) {
-      return ending("limit_reached", "The run used up its budget.");
+      return ending("limit_reached", OVER_BUDGET);
     }
     spent.steps += 1;
     const reply = yield* model.reply({ ...request, messages: [...messages] });
@@ -160,6 +186,8 @@ const work = Effect.fnUntraced(function* (
     if (reply.stop_reason === "pause_turn") continue;
     if (reply.stop_reason === "end_turn") {
       if (!mayRemind()) return ending("error", "The agent stopped without a result.");
+      // After an empty answer the warning is still last, and only Claude may follow it.
+      if (messages.at(-1)?.role === "system") continue;
       messages.push({ role: "user", content: "Go on, or call finish to end the run." });
       warnBeforeTheEnd();
       continue;
@@ -197,25 +225,12 @@ const work = Effect.fnUntraced(function* (
           continue;
         }
         const { status, answer: text, sources } = finish.value;
-        const unopened = sources.filter((source) => !isOpened(source));
-        if (status === "not_possible" || (sources.length > 0 && unopened.length === 0)) {
-          return ending(status, text, status === "met" ? sources : []);
-        }
-        if (!mayRemind()) {
-          return ending(
-            "not_confirmed",
-            sources.length === 0
-              ? "The agent named no page that shows the answer."
-              : "The agent named pages that it did not open.",
-          );
-        }
-        results.push(
-          answer(
-            sources.length === 0
-              ? "A met goal needs at least one source that you opened in this run."
-              : `Not opened in this run: ${unopened.join(", ")}. Open them, or name the pages you did open.`,
-          ),
-        );
+        if (status === "not_possible") return ending(status, text);
+        const problem = missing(sources);
+        if (!problem) return yield* confirm(text, sources);
+        const [reason, correction] = problem;
+        if (!mayRemind()) return ending("not_confirmed", reason);
+        results.push(answer(correction));
         failed = true;
       } else {
         results.push(answer(`There is no tool ${call.name}.`));

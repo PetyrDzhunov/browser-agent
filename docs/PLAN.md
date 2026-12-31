@@ -38,7 +38,7 @@ page --POST /api/runs--> server --> run manager --> agent loop <--> Claude
 "The model stopped talking" is not proof. A run is successful only when:
 
 - the agent calls `finish` with status `met`, an answer and at least one source address, and
-- the code confirms that every source address was really opened in this run, and
+- the code confirms that every source address was really opened and read in this run, and
 - a separate check, with a fresh context, agrees that the collected page text supports the answer.
 
 If the check disagrees, the run ends as `not_confirmed`. Other endings: `not_possible`, `limit_reached`, `cancelled`, `error`.

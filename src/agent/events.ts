@@ -18,6 +18,7 @@ export type RunEvent =
   | { readonly type: "search"; readonly query: string }
   | { readonly type: "action"; readonly text: string; readonly ok: boolean }
   | { readonly type: "screen"; readonly url: string; readonly jpeg: string }
+  | { readonly type: "check"; readonly confirmed: boolean; readonly reason: string }
   | { readonly type: "ended"; readonly outcome: Outcome };
 
 const text = (value: unknown) => String(value ?? "").slice(0, 200);

@@ -34,6 +34,11 @@ export interface TabInfo {
   readonly failed: boolean;
 }
 
+/** Text that was read, and the address it was read from. */
+export interface PageRead extends Pick<TabInfo, "url" | "failed"> {
+  readonly text: string;
+}
+
 export type BrowserEvent =
   | { readonly type: "navigation_refused" }
   | { readonly type: "dialog_dismissed"; readonly kind: string; readonly message: string };
@@ -136,6 +141,15 @@ export const openBrowser = Effect.fn("openBrowser")(function* (proxyOptions?: Pr
     if (response.status() >= 400) failed.add(response.url());
     else failed.delete(response.url());
   });
+  const hasFailed = (url: string) => failed.has(url.replace(/#.*/, ""));
+  let reads: PageRead[] = [];
+  /** Notes where a text came from. A page that moved on meanwhile could pass it off as another's. */
+  const reading = async (page: Page, read: () => Promise<string>) => {
+    const url = page.url();
+    const text = await read();
+    if (text.trim() && page.url() === url) reads.push({ url, text, failed: hasFailed(url) });
+    return text;
+  };
   /** A page can cause events without end, so only the first ones are kept. */
   const report = (event: BrowserEvent) => {
     if (events.length < MAX_EVENTS) events.push(event);
@@ -239,7 +253,7 @@ export const openBrowser = Effect.fn("openBrowser")(function* (proxyOptions?: Pr
           url: page.url(),
           title: titles.get(page) ?? "",
           active: id === active,
-          failed: failed.has(page.url().replace(/#.*/, "")),
+          failed: hasFailed(page.url()),
         }),
       );
     }),
@@ -248,6 +262,13 @@ export const openBrowser = Effect.fn("openBrowser")(function* (proxyOptions?: Pr
     takeEvents: Effect.sync(() => {
       const since = events;
       events = [];
+      return since;
+    }),
+
+    /** What was read since the last call. */
+    takeReads: Effect.sync(() => {
+      const since = reads;
+      reads = [];
       return since;
     }),
 
@@ -280,43 +301,51 @@ export const openBrowser = Effect.fn("openBrowser")(function* (proxyOptions?: Pr
       readonly ref?: string | undefined;
       readonly tabId?: string | undefined;
     }) =>
-      act(async () => {
-        const text = await snapshot(tab(options.tabId), options.depth, options.ref);
-        if (!options.interactiveOnly) return shorten(text);
-        const lines = text.split("\n").filter((line) => INTERACTIVE.test(line));
-        return shorten(lines.map((line) => line.trim()).join("\n"));
+      act(() => {
+        const page = tab(options.tabId);
+        return reading(page, async () => {
+          const text = await snapshot(page, options.depth, options.ref);
+          if (!options.interactiveOnly) return shorten(text);
+          const lines = text.split("\n").filter((line) => INTERACTIVE.test(line));
+          return shorten(lines.map((line) => line.trim()).join("\n"));
+        });
       }),
 
     /** The lines of the page that share the most words with the query. */
     find: (query: string, tabId?: string) =>
-      act(async () => {
-        const wanted = query.toLowerCase().match(/[\p{L}\d]{2,}/gu) ?? [];
-        const lines = (await snapshot(tab(tabId))).split("\n").filter((l) => l.includes("[ref="));
-        return lines
-          .map((line) => {
-            const text = line.toLowerCase();
-            return {
-              line: line.trim(),
-              score: wanted.filter((word) => text.includes(word)).length,
-            };
-          })
-          .filter(({ score }) => score > 0)
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 20)
-          .map(({ line }) => line.slice(0, 300))
-          .join("\n");
+      act(() => {
+        const page = tab(tabId);
+        return reading(page, async () => {
+          const wanted = query.toLowerCase().match(/[\p{L}\d]{2,}/gu) ?? [];
+          const lines = (await snapshot(page)).split("\n").filter((l) => l.includes("[ref="));
+          return lines
+            .map((line) => {
+              const text = line.toLowerCase();
+              return {
+                line: line.trim(),
+                score: wanted.filter((word) => text.includes(word)).length,
+              };
+            })
+            .filter(({ score }) => score > 0)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 20)
+            .map(({ line }) => line.slice(0, 300))
+            .join("\n");
+        });
       }),
 
     pageText: (tabId?: string) =>
-      act(async () => {
+      act(() => {
         const page = tab(tabId);
-        const main = page.locator("main, [role=main]").first();
-        const article = page.locator("article");
-        // Several articles are a list, and then the whole page counts.
-        const part =
-          (await main.count()) > 0 ? main : (await article.count()) === 1 ? article : undefined;
-        const text = part ? await part.innerText() : "";
-        return shorten(text.trim().length > 200 ? text : await page.locator("body").innerText());
+        return reading(page, async () => {
+          const main = page.locator("main, [role=main]").first();
+          const article = page.locator("article");
+          // Several articles are a list, and then the whole page counts.
+          const part =
+            (await main.count()) > 0 ? main : (await article.count()) === 1 ? article : undefined;
+          const text = part ? await part.innerText() : "";
+          return shorten(text.trim().length > 200 ? text : await page.locator("body").innerText());
+        });
       }),
 
     click: (target: Target, tabId?: string, held?: string) =>
