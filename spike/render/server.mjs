@@ -5,10 +5,11 @@ import { createServer } from "node:http";
 import { chromium } from "playwright";
 
 const PAGES = [
-  "https://html.duckduckgo.com/html/?q=tallest+building+in+europe",
   "https://www.bing.com/search?q=tallest+building+in+europe",
-  "https://en.wikipedia.org/wiki/List_of_tallest_buildings_in_Europe",
-  "https://github.com/microsoft/playwright",
+  "https://lite.duckduckgo.com/lite/?q=tallest+building+in+europe",
+  "https://search.brave.com/search?q=tallest+building+in+europe",
+  "https://www.mojeek.com/search?q=tallest+building+in+europe",
+  "https://en.wikipedia.org/w/index.php?search=tallest+building+in+europe&fulltext=1",
 ];
 const BLOCKED =
   /captcha|unusual traffic|are you a robot|verify you are human|access denied|anomaly/i;
@@ -33,7 +34,8 @@ async function visit(browser, url) {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
   try {
     const page = await context.newPage();
-    const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 90_000 });
+    const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 40_000 });
+    await page.waitForTimeout(4_000); // results are often added by a script
     const text = await page.locator("body").innerText({ timeout: 30_000 });
     const loadedMs = Date.now() - started;
     const image = await page.screenshot({ type: "jpeg", quality: 60, timeout: 60_000 });
@@ -42,6 +44,7 @@ async function visit(browser, url) {
       status: response?.status() ?? null,
       title: await page.title(),
       textLength: text.length,
+      textStart: text.slice(0, 200),
       looksBlocked: BLOCKED.test(text.slice(0, 5000)),
       loadedMs,
       withScreenshotMs: Date.now() - started,
