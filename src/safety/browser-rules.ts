@@ -25,12 +25,15 @@ export const isWebUrl = (url: string): boolean =>
   ["http:", "https:"].includes(URL.parse(url)?.protocol ?? "");
 
 /** Page navigations may only read: a form that would POST is stopped before it is sent. */
-export const onlyReadingNavigations = (context: BrowserContext): Promise<unknown> =>
+export const onlyReadingNavigations = (
+  context: BrowserContext,
+  onRefused: () => void = () => {},
+): Promise<unknown> =>
   context.route("**/*", (route) => {
     const request = route.request();
-    return request.isNavigationRequest() && request.method() !== "GET"
-      ? route.abort("blockedbyclient")
-      : route.fallback();
+    if (!request.isNavigationRequest() || request.method() === "GET") return route.fallback();
+    onRefused();
+    return route.abort("blockedbyclient");
   });
 
 const PRIVATE_FIELD =
@@ -43,7 +46,13 @@ const words = (text: string) => text.replace(/([a-z\d])([A-Z])/g, "$1 $2").repla
 export const isPrivateField = (field: Locator): Promise<boolean> =>
   field
     .evaluate((element) => {
-      const input = element as HTMLInputElement;
+      // Playwright fills the field itself, or the editable text or the label's field around it.
+      const around = element.matches("input, textarea, select")
+        ? element
+        : (element as HTMLElement).isContentEditable
+          ? element.closest("[contenteditable]")
+          : element.closest("label")?.control;
+      const input = (around ?? element) as HTMLInputElement;
       const labels = Array.from(input.labels ?? [], (label) => label.textContent);
       const names = ["name", "id", "autocomplete", "placeholder", "aria-label"];
       return {
