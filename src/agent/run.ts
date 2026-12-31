@@ -176,7 +176,8 @@ const work = Effect.fnUntraced(function* (
     return reminders <= MAX_REMINDERS;
   };
 
-  let rejected = false;
+  /** How the run ends when the second try finds no room or no better answer. */
+  let rejected: Ending | undefined;
   let warned = false;
   const warnBeforeTheEnd = () => {
     if (warned || options.maxSteps - spent.steps > 2) return;
@@ -189,10 +190,12 @@ const work = Effect.fnUntraced(function* (
 
   while (true) {
     if (spent.steps >= options.maxSteps) {
-      return ending("limit_reached", `The run used all of its ${options.maxSteps} steps.`);
+      return (
+        rejected ?? ending("limit_reached", `The run used all of its ${options.maxSteps} steps.`)
+      );
     }
     if (spent.dollars >= options.maxDollars) {
-      return ending("limit_reached", OVER_BUDGET);
+      return rejected ?? ending("limit_reached", OVER_BUDGET);
     }
     spent.steps += 1;
     const reply = yield* paid(model.reply({ ...request, messages: [...messages] }));
@@ -261,7 +264,7 @@ const work = Effect.fnUntraced(function* (
         if (!problem) {
           const end = yield* confirm(text, sources);
           if (end.status !== "not_confirmed" || rejected) return end;
-          rejected = true;
+          rejected = end;
           results.push(answer(`Your answer was not confirmed: ${end.answer} ${SECOND_TRY}`));
           failed = true;
           continue;

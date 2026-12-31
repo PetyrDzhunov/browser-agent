@@ -63,6 +63,19 @@ it.live("asks again when Claude is overloaded", () =>
   }),
 );
 
+it.live("gives up at once when Claude asks for a long wait", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const reply = yield* ask((_, response) => {
+      calls += 1;
+      response.writeHead(429, { "content-type": "application/json", "retry-after": "180" });
+      response.end("{}");
+    });
+    expect((yield* Effect.flip(reply)).message).toContain("Claude is busy");
+    expect(calls).toBe(1);
+  }),
+);
+
 it.live("does not call a broken connection free", () =>
   Effect.gen(function* () {
     const reply = yield* ask((request) => request.socket.destroy());

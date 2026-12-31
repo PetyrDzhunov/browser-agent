@@ -197,6 +197,20 @@ describe.concurrent("a run", { retry: 1 }, () => {
     }),
   );
 
+  it.live("keeps the reason of the check when there is no room for another try", () =>
+    Effect.gen(function* () {
+      const { outcome } = yield* play(
+        (site) => [
+          tools(browse("navigate", { url: site }), browse("get_page_text")),
+          finish("met", "A lamp costs 5 euro.", site),
+          verdict(false, "It says 20 euro."),
+        ],
+        { maxSteps: 2 },
+      );
+      expect(outcome).toMatchObject({ status: "not_confirmed", answer: "It says 20 euro." });
+    }),
+  );
+
   it.live("does not start the check without a budget for it", () =>
     Effect.gen(function* () {
       const { outcome, requests } = yield* play((site) => [

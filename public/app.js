@@ -145,6 +145,15 @@ const watch = ({ id, goal }, resumed = false) => {
   };
 };
 
+const askToStop = async () => {
+  say("Stopping");
+  try {
+    await stop();
+  } catch {
+    say("Working on it", "It could not be stopped. Please try again.");
+  }
+};
+
 const start = async (goal) => {
   clear();
   setBusy(true);
@@ -167,7 +176,7 @@ const start = async (goal) => {
     const run = { id: body.id, goal };
     sessionStorage.setItem(CURRENT_RUN, JSON.stringify(run));
     watch(run);
-    if (stopped) await stop();
+    if (stopped) askToStop();
   } catch {
     finish();
     say("Not started", "The server could not be reached. Please try again in a minute.");
@@ -209,14 +218,7 @@ page.form.addEventListener("submit", (event) => {
   start(goal);
 });
 
-page.stop.addEventListener("click", async () => {
-  say("Stopping");
-  try {
-    await stop();
-  } catch {
-    say("Working on it", "It could not be stopped. Please try again.");
-  }
-});
+page.stop.addEventListener("click", askToStop);
 
 for (const example of EXAMPLES) {
   const button = document.createElement("button");

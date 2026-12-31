@@ -22,14 +22,17 @@ const explain = (error: unknown) => {
   return "Claude could not answer.";
 };
 
+/** A visitor should not wait longer than this for one answer to begin. */
+const MAX_WAIT_SECONDS = 60;
+
 /** The API is overloaded or has a problem that may be over soon. */
 const isBusy = ({ cause }: ModelError) =>
   cause instanceof Anthropic.APIError && (cause.status === 429 || cause.status >= 500);
 
-/** The seconds that the API asks us to wait, if it does. */
+/** The seconds that the API asks us to wait, or 0. */
 const askedToWait = ({ cause }: ModelError) => {
   const seconds = cause instanceof Anthropic.APIError && Number(cause.headers?.get("retry-after"));
-  return seconds ? Math.min(seconds, 60) : undefined;
+  return seconds || 0;
 };
 
 /** Claude, or a scripted stand-in for it in tests. */
@@ -69,9 +72,9 @@ export class Model extends Context.Service<
             seconds: number,
           ): Effect.Effect<BetaMessage, ModelError> =>
             Effect.catchTag(once, "ModelError", (error) =>
-              retries > 0 && isBusy(error)
+              retries > 0 && isBusy(error) && askedToWait(error) <= MAX_WAIT_SECONDS
                 ? Effect.andThen(
-                    Effect.sleep(`${askedToWait(error) ?? seconds} seconds`),
+                    Effect.sleep(`${askedToWait(error) || seconds} seconds`),
                     attempt(retries - 1, seconds * 2),
                   )
                 : Effect.fail(error),
