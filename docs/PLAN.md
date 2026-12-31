@@ -41,7 +41,7 @@ page --POST /api/runs--> server --> run manager --> agent loop <--> Claude
 - the code confirms that every source address was really opened and read in this run, and
 - a separate check, with a fresh context, agrees that the collected page text supports the answer.
 
-If the check disagrees, the run ends as `not_confirmed`. Other endings: `not_possible`, `limit_reached`, `cancelled`, `error`.
+If the check disagrees, the agent hears why and may try once more. If the second check disagrees too, the run ends as `not_confirmed`. The first version had no second try, but in the [measurements](MEASUREMENTS.md) right answers were rejected for an extra detail that the page didn't show. Other endings: `not_possible`, `limit_reached`, `cancelled`, `error`.
 
 ## Safety
 
@@ -72,4 +72,4 @@ The page can replay a saved real run, clearly labelled as a recording. The READM
 
 ## Not in the first version
 
-A second attempt after a failed check, accounts, saved history, several runs at once, logging in to sites, a browser extension.
+Accounts, saved history, several runs at once, logging in to sites, a browser extension.

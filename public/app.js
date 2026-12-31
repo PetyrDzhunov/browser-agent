@@ -31,12 +31,11 @@ const say = (status, detail = "") => {
 };
 
 const setBusy = (busy) => {
-  const hadFocus = document.activeElement === page.stop || document.activeElement === page.start;
+  const hadFocus = [page.goal, page.start, page.stop].includes(document.activeElement);
   document.body.classList.toggle("busy", busy);
   page.goal.disabled = busy;
   page.start.hidden = busy;
   page.stop.hidden = !busy;
-  page.stop.disabled = false;
   for (const button of [page.replay, ...page.examples.children]) button.disabled = busy;
   if (hadFocus) (busy ? page.stop : page.start).focus();
 };
@@ -65,17 +64,15 @@ const addStep = (text, className = "") => {
 /** Only web addresses become links. Everything else stays text. */
 const toLink = (source) => {
   const item = document.createElement("li");
-  const url = URL.parse(source);
-  if (url?.protocol !== "https:" && url?.protocol !== "http:") {
-    item.textContent = source;
-    return item;
-  }
+  item.textContent = source;
+  if (!/^https?:/.test(source) || !URL.canParse(source)) return item;
+  const url = new URL(source);
   const link = document.createElement("a");
   link.href = url.href;
   link.textContent = url.host + (url.pathname === "/" ? "" : url.pathname);
   link.target = "_blank";
   link.rel = "noopener noreferrer nofollow";
-  item.append(link);
+  item.replaceChildren(link);
   return item;
 };
 
@@ -88,7 +85,9 @@ const show = (event) => {
     case "action":
       return addStep(event.text, event.ok ? "" : "failed");
     case "check":
-      return addStep(event.confirmed ? "The check confirms the answer" : "The check disagrees");
+      return addStep(
+        event.confirmed ? "The check confirms the answer" : `The check disagrees: ${event.reason}`,
+      );
     case "screen":
       page.screen.src = `data:image/jpeg;base64,${event.jpeg}`;
       page.screen.alt = `The page the agent sees: ${event.url}`;
@@ -110,9 +109,11 @@ const show = (event) => {
 
 const finish = () => {
   leave();
-  sessionStorage.removeItem(CURRENT_RUN);
   setBusy(false);
 };
+
+/** Only the run itself may do this: until it ends, a reload can find it again. */
+const forget = () => sessionStorage.removeItem(CURRENT_RUN);
 
 const watch = ({ id, goal }, resumed = false) => {
   page.goal.value = goal;
@@ -127,12 +128,15 @@ const watch = ({ id, goal }, resumed = false) => {
     seen = true;
     const event = JSON.parse(data);
     show(event);
-    if (event.type === "ended") finish();
+    if (event.type !== "ended") return;
+    forget();
+    finish();
   };
   events.onerror = () => {
     if (events.readyState !== EventSource.CLOSED) return say("Connecting again");
     // This also happens while the page reloads, so the run is only forgotten when it is really gone.
     if (resumed && !seen) {
+      forget();
       finish();
       return say("Ready", "Pick an example or write your own goal.");
     }
@@ -145,7 +149,10 @@ const start = async (goal) => {
   clear();
   setBusy(true);
   say("Starting the browser");
-  stop = () => {};
+  let stopped = false;
+  stop = () => {
+    stopped = true;
+  };
   try {
     const response = await fetch("/api/runs", {
       method: "POST",
@@ -160,6 +167,7 @@ const start = async (goal) => {
     const run = { id: body.id, goal };
     sessionStorage.setItem(CURRENT_RUN, JSON.stringify(run));
     watch(run);
+    if (stopped) await stop();
   } catch {
     finish();
     say("Not started", "The server could not be reached. Please try again in a minute.");
@@ -202,11 +210,11 @@ page.form.addEventListener("submit", (event) => {
 });
 
 page.stop.addEventListener("click", async () => {
-  page.stop.disabled = true;
+  say("Stopping");
   try {
     await stop();
   } catch {
-    page.stop.disabled = false;
+    say("Working on it", "It could not be stopped. Please try again.");
   }
 });
 

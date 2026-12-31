@@ -51,12 +51,15 @@ it.live("asks again when Claude is overloaded", () =>
     let calls = 0;
     const reply = yield* ask((_, response) => {
       calls += 1;
-      response.statusCode = calls === 1 ? 529 : 200;
+      response.statusCode = calls === 1 ? 429 : 200;
+      response.setHeader("retry-after", "2");
       response.setHeader("content-type", "application/json");
       response.end(JSON.stringify({ type: "message", content: [], stop_reason: "end_turn" }));
     });
+    const started = Date.now();
     expect((yield* reply).stop_reason).toBe("end_turn");
     expect(calls).toBe(2);
+    expect(Date.now() - started).toBeGreaterThan(1900);
   }),
 );
 

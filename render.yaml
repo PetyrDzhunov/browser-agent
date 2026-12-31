@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: browser-agent
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /health
+    envVars:
+      # Entered in Render's dashboard, never in this file.
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      # Pages load several times slower on the free plan than on a laptop.
+      - key: MAX_RUN_SECONDS
+        value: 300

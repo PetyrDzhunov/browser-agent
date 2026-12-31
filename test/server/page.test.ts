@@ -37,6 +37,9 @@ const shoot = (page: Page, name: string) =>
 const seen = (page: Page, text: string | RegExp) =>
   Effect.promise(() => page.getByText(text).first().waitFor({ timeout: 15_000 }));
 
+const focused = (page: Page) =>
+  Effect.promise(() => page.evaluate(() => document.activeElement?.id));
+
 /** Nothing may be wider than the screen. */
 const fits = (page: Page) =>
   Effect.promise(() =>
@@ -78,7 +81,9 @@ describe("the demo page", { retry: 1 }, () => {
           yield* Effect.promise(() => page.getByLabel("Your goal").focus());
           yield* Effect.promise(() => page.keyboard.type("What does a lamp cost?"));
           yield* Effect.promise(() => page.keyboard.press("Enter"));
+          expect(yield* focused(page)).toBe("stop");
           yield* seen(page, "Goal met");
+          expect(yield* focused(page)).toBe("start");
           yield* seen(page, "A lamp costs 20 euro.");
           // The agent's words are text, never part of the page.
           yield* seen(page, "<img src=x onerror=alert(1)>");

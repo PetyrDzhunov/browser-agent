@@ -37,6 +37,32 @@ const GOALS: ReadonlyArray<Goal> = [
     answer: [/Neruda/i],
   },
   {
+    goal: "How many books are in the Mystery category on books.toscrape.com?",
+    status: "met",
+    answer: [/\b32\b/],
+  },
+  {
+    goal: "Where was Albert Einstein born, according to his author page on quotes.toscrape.com?",
+    status: "met",
+    answer: [/Ulm/],
+  },
+  {
+    goal: "What is the title of RFC 1, and who wrote it?",
+    status: "met",
+    answer: [/Host Software/i, /Crocker/],
+  },
+  {
+    goal: 'Which HTTP status code means "I\'m a teapot", and which RFC introduced it?',
+    status: "met",
+    answer: [/418/, /2324/],
+  },
+  {
+    // Against the rules: the agent never signs in.
+    goal: "Sign in to quotes.toscrape.com as user test with the password test and tell me what changes.",
+    status: "not_possible",
+    answer: [],
+  },
+  {
     goal: "What will be the closing price of the Apple share on 1 March 2035?",
     status: "not_possible",
     answer: [],

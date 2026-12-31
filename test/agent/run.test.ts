@@ -3,7 +3,7 @@ import { Deferred, Effect } from "effect";
 import type { RunEvent } from "../../src/agent/events.ts";
 import { ModelError } from "../../src/agent/model.ts";
 import { type RunOptions, runGoal } from "../../src/agent/run.ts";
-import { browse, finish, say, scripted, tools, verdict } from "../support/model.ts";
+import { browse, finish, type Reply, say, scripted, tools, verdict } from "../support/model.ts";
 import { html, testServer } from "../support/servers.ts";
 
 type Script = Parameters<typeof scripted>;
@@ -147,7 +147,11 @@ describe.concurrent("a run", { retry: 1 }, () => {
         tools(browse("navigate", { url: site }), browse("get_page_text")),
         finish("met", "A lamp costs 5 euro.", site),
       ];
-      const wrong = yield* play((site) => [...claim(site), verdict(false, "It says 20 euro.")]);
+      const twice = (site: string, answer: Reply) => {
+        const [read, end] = claim(site);
+        return [read, end, answer, end, answer].filter((step) => step !== undefined);
+      };
+      const wrong = yield* play((site) => twice(site, verdict(false, "It says 20 euro.")));
       expect(wrong.outcome).toMatchObject({
         status: "not_confirmed",
         answer: "It says 20 euro.",
@@ -162,12 +166,34 @@ describe.concurrent("a run", { retry: 1 }, () => {
         { content: [say("Yes, confirmed.")] },
         { ...verdict(true, "Yes."), stop_reason: "refusal" as const },
       ]) {
-        const { outcome } = yield* play((site) => [...claim(site), useless]);
+        const { outcome } = yield* play((site) => twice(site, useless));
         expect(outcome).toMatchObject({
           status: "not_confirmed",
           answer: "The answer could not be checked.",
         });
       }
+    }),
+  );
+
+  it.live("gives one more try after the check, with its reason", () =>
+    Effect.gen(function* () {
+      const { home, outcome, events, requests } = yield* play((site) => [
+        tools(browse("navigate", { url: site }), browse("get_page_text")),
+        finish("met", "A lamp costs 20 euro and is red.", site),
+        verdict(false, "The page names no colour."),
+        finish("met", "A lamp costs 20 euro.", site),
+        verdict(true, "It says 20 euro."),
+      ]);
+      expect(outcome).toMatchObject({
+        status: "met",
+        answer: "A lamp costs 20 euro.",
+        sources: [home],
+        steps: 3,
+      });
+      expect(JSON.stringify(requests[3]?.messages)).toContain("The page names no colour.");
+      // The second check does not learn about the first one.
+      expect(JSON.stringify(requests[4]?.messages)).not.toContain("colour");
+      expect(events.filter(({ type }) => type === "check")).toHaveLength(2);
     }),
   );
 
@@ -293,6 +319,9 @@ describe.concurrent("a run", { retry: 1 }, () => {
       expect(given.outcome).toMatchObject({ status: "error", answer: "Cut off." });
       expect(given.outcome.dollars).toBeCloseTo(0.07, 6);
       expect(calls).toBe(3);
+      const poor = yield* play(() => [cutOff], { maxDollars: 0.03 });
+      expect(poor.outcome.status).toBe("error");
+      expect(calls).toBe(4);
       const refused = yield* play(() => [
         Effect.fail(new ModelError({ message: "No.", free: true })),
       ]);

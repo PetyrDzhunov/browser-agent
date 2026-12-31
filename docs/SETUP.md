@@ -40,3 +40,11 @@ The first command works on one goal in the terminal. The second one starts the s
 | `DOLLARS_PER_DAY` | 0.50 | Cost of all runs in a day (UTC) |
 
 Only one run goes on at a time. A run sets its full `MAX_RUN_DOLLARS` aside when it starts, and its real cost is counted when it ends.
+
+## 4. Put it on Render
+
+1. Set the spending limit from step 1 first.
+2. In Render, create a Blueprint from this repository. It reads `render.yaml`: free plan, Docker, health check.
+3. Render asks for `ANTHROPIC_API_KEY`. Paste the key there, never into a file in the repository.
+
+The free server sleeps after some time without visitors and needs about a minute to wake up.

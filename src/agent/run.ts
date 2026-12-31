@@ -35,6 +35,9 @@ class ToolCrash extends Data.TaggedError("ToolCrash")<{ readonly cause: unknown 
 const SKIPPED = "Not executed: an earlier action in this turn failed.";
 const MAX_REMINDERS = 2;
 const MAX_SOURCES = 5;
+/** Often the answer is right and only holds something extra that the pages don't show. */
+const SECOND_TRY =
+  "You have one more try. Leave out everything that the named pages don't show, or read more, and call finish again. If the answer was wrong, correct it.";
 const OVER_BUDGET = "The run used up its budget.";
 
 const ending = (status: Status, answer: string, sources: ReadonlyArray<string> = []): Ending => ({
@@ -61,7 +64,11 @@ const work = Effect.fnUntraced(function* (
    */
   const paid = <A extends { readonly usage: BetaUsage }, R>(
     call: Effect.Effect<A, ModelError, R>,
-  ) => Effect.retry(payOnce(call), { while: ({ free }) => free === false, times: 1 });
+  ) =>
+    Effect.retry(payOnce(call), {
+      while: ({ free }) => free === false && spent.dollars < options.maxDollars,
+      times: 1,
+    });
   const payOnce = Effect.fnUntraced(function* <A extends { readonly usage: BetaUsage }, R>(
     call: Effect.Effect<A, ModelError, R>,
   ) {
@@ -118,7 +125,7 @@ const work = Effect.fnUntraced(function* (
     yield* options.emit({ type: "screen", url: active.url, jpeg: yield* browser.screenshot() });
   }).pipe(Effect.ignore);
 
-  /** A second look by a model call that did not see the run. The agent gets no second attempt. */
+  /** A second look by a model call that did not see the run. */
   const confirm = Effect.fnUntraced(function* (answer: string, sources: ReadonlyArray<string>) {
     if (spent.dollars >= options.maxDollars) return ending("limit_reached", OVER_BUDGET);
     const read = pages.collect(sources);
@@ -169,6 +176,7 @@ const work = Effect.fnUntraced(function* (
     return reminders <= MAX_REMINDERS;
   };
 
+  let rejected = false;
   let warned = false;
   const warnBeforeTheEnd = () => {
     if (warned || options.maxSteps - spent.steps > 2) return;
@@ -250,7 +258,14 @@ const work = Effect.fnUntraced(function* (
         const { status, answer: text, sources } = finish.value;
         if (status === "not_possible") return ending(status, text);
         const problem = missing(sources);
-        if (!problem) return yield* confirm(text, sources);
+        if (!problem) {
+          const end = yield* confirm(text, sources);
+          if (end.status !== "not_confirmed" || rejected) return end;
+          rejected = true;
+          results.push(answer(`Your answer was not confirmed: ${end.answer} ${SECOND_TRY}`));
+          failed = true;
+          continue;
+        }
         const [reason, correction] = problem;
         if (!mayRemind()) return ending("not_confirmed", reason);
         results.push(answer(correction));

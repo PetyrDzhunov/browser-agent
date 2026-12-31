@@ -243,8 +243,7 @@ h2 {
 
 #sources a {
   color: inherit;
-  display: inline-block;
-  padding-block: 4px;
+  line-height: 1.7;
 }
 
 #numbers {

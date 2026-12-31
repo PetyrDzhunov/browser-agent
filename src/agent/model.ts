@@ -3,7 +3,7 @@ import type {
   BetaMessage,
   MessageCreateParamsNonStreaming,
 } from "@anthropic-ai/sdk/resources/beta/messages";
-import { Context, Data, Effect, Layer, Redacted, Schedule } from "effect";
+import { Context, Data, Effect, Layer, Redacted } from "effect";
 
 /** The message is safe to show to a visitor. The cause goes to the log only. */
 export class ModelError extends Data.TaggedError("ModelError")<{
@@ -26,6 +26,12 @@ const explain = (error: unknown) => {
 const isBusy = ({ cause }: ModelError) =>
   cause instanceof Anthropic.APIError && (cause.status === 429 || cause.status >= 500);
 
+/** The seconds that the API asks us to wait, if it does. */
+const askedToWait = ({ cause }: ModelError) => {
+  const seconds = cause instanceof Anthropic.APIError && Number(cause.headers?.get("retry-after"));
+  return seconds ? Math.min(seconds, 60) : undefined;
+};
+
 /** Claude, or a scripted stand-in for it in tests. */
 export class Model extends Context.Service<
   Model,
@@ -47,8 +53,8 @@ export class Model extends Context.Service<
       });
       return Model.of({
         name: options.model,
-        reply: (request) =>
-          Effect.tryPromise({
+        reply: (request) => {
+          const once = Effect.tryPromise({
             try: (signal) =>
               client.beta.messages.create({ ...request, model: options.model }, { signal }),
             catch: (cause) =>
@@ -57,10 +63,23 @@ export class Model extends Context.Service<
                 free: cause instanceof Anthropic.APIError && cause.status !== undefined,
                 cause,
               }),
-          }).pipe(
-            Effect.retry({ while: isBusy, times: 2, schedule: Schedule.exponential("1 second") }),
+          });
+          const attempt = (
+            retries: number,
+            seconds: number,
+          ): Effect.Effect<BetaMessage, ModelError> =>
+            Effect.catchTag(once, "ModelError", (error) =>
+              retries > 0 && isBusy(error)
+                ? Effect.andThen(
+                    Effect.sleep(`${askedToWait(error) ?? seconds} seconds`),
+                    attempt(retries - 1, seconds * 2),
+                  )
+                : Effect.fail(error),
+            );
+          return attempt(2, 1).pipe(
             Effect.tapError(({ cause }) => Effect.logError("Claude's API failed", cause)),
-          ),
+          );
+        },
       });
     });
 }

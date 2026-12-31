@@ -2,7 +2,7 @@ import type { BetaMessage } from "@anthropic-ai/sdk/resources/beta";
 import { Effect, Layer } from "effect";
 import { Model, type ModelError, type ModelRequest } from "../../src/agent/model.ts";
 
-type Reply = Partial<Omit<BetaMessage, "usage">> & { usage?: Partial<BetaMessage["usage"]> };
+export type Reply = Partial<Omit<BetaMessage, "usage">> & { usage?: Partial<BetaMessage["usage"]> };
 type Step = Reply | ((request: ModelRequest) => Reply) | Effect.Effect<never, ModelError>;
 
 let calls = 0;
