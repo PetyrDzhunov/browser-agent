@@ -30,6 +30,8 @@ export interface TabInfo {
   readonly url: string;
   readonly title: string;
   readonly active: boolean;
+  /** The page answered with an error. */
+  readonly failed: boolean;
 }
 
 export type BrowserEvent =
@@ -127,6 +129,13 @@ export const openBrowser = Effect.fn("openBrowser")(function* (proxyOptions?: Pr
       locale: "en-US",
     }),
   );
+  /** Addresses that answered with an error, such as "not found" or a check for robots. */
+  const failed = new Set<string>();
+  context.on("response", (response) => {
+    if (!response.request().isNavigationRequest()) return;
+    if (response.status() >= 400) failed.add(response.url());
+    else failed.delete(response.url());
+  });
   /** A page can cause events without end, so only the first ones are kept. */
   const report = (event: BrowserEvent) => {
     if (events.length < MAX_EVENTS) events.push(event);
@@ -230,6 +239,7 @@ export const openBrowser = Effect.fn("openBrowser")(function* (proxyOptions?: Pr
           url: page.url(),
           title: titles.get(page) ?? "",
           active: id === active,
+          failed: failed.has(page.url().replace(/#.*/, "")),
         }),
       );
     }),

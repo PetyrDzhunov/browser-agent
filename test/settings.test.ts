@@ -14,6 +14,7 @@ it.effect("uses the defaults when only the key is set", () =>
       model: "claude-haiku-5-5",
       maxSteps: 20,
       maxRunSeconds: 180,
+      maxRunDollars: 0.1,
       port: 3000,
     });
     expect(Redacted.value(loaded.apiKey)).toBe("test-key");
@@ -31,15 +32,17 @@ it.effect("reads every setting from its variable", () =>
   Effect.gen(function* () {
     const loaded = yield* load({
       ANTHROPIC_API_KEY: "test-key",
-      AGENT_MODEL: "other-model",
+      AGENT_MODEL: "claude-sonnet-5-6",
       MAX_STEPS: "1",
       MAX_RUN_SECONDS: "60",
+      MAX_RUN_DOLLARS: "0.5",
       PORT: "8080",
     });
     expect(loaded).toMatchObject({
-      model: "other-model",
+      model: "claude-sonnet-5-6",
       maxSteps: 1,
       maxRunSeconds: 60,
+      maxRunDollars: 0.5,
       port: 8080,
     });
   }),
@@ -61,4 +64,13 @@ it.effect.each(limits)("refuses %s=%s", ([name, value]) =>
     const error = yield* Effect.flip(load({ ANTHROPIC_API_KEY: "test-key", [name]: value }));
     expect(String(error)).toContain(name);
   }),
+);
+
+it.effect.each([{ AGENT_MODEL: "claude-unknown" }, { MAX_RUN_DOLLARS: "0" }])(
+  "refuses a model without a price and a run without a budget: %o",
+  (env) =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(load({ ANTHROPIC_API_KEY: "test-key", ...env }));
+      expect(String(error)).toContain(Object.keys(env)[0]);
+    }),
 );

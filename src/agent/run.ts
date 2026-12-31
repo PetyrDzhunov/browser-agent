@@ -1,0 +1,266 @@
+import type {
+  BetaContentBlockParam,
+  BetaMessageParam,
+  BetaToolResultBlockParam,
+  BetaToolUseBlock,
+} from "@anthropic-ai/sdk/resources/beta";
+import { Data, Effect, Schema } from "effect";
+import { type AgentBrowser, openBrowser } from "../browser/browser.ts";
+import { BrowserToolset } from "../browser/toolset.ts";
+import { isWebUrl } from "../safety/browser-rules.ts";
+import type { ProxyOptions } from "../safety/proxy.ts";
+import { costOf } from "./cost.ts";
+import { describe, type Outcome, type RunEvent, type Status } from "./events.ts";
+import { Model, type ModelRequest } from "./model.ts";
+import { Finish, finishTool, systemPrompt, webSearch } from "./prompt.ts";
+
+export interface RunOptions {
+  readonly goal: string;
+  readonly maxSteps: number;
+  readonly maxSeconds: number;
+  readonly maxDollars: number;
+  readonly emit: (event: RunEvent) => Effect.Effect<void>;
+  /** Completes when the visitor stops the run. */
+  readonly cancelled?: Effect.Effect<unknown>;
+  /** Tests let the browser reach their own local site. */
+  readonly proxy?: ProxyOptions;
+}
+
+type Ending = Pick<Outcome, "status" | "answer" | "sources">;
+
+class ToolCrash extends Data.TaggedError("ToolCrash")<{ readonly cause: unknown }> {}
+
+const SKIPPED = "Not executed: an earlier action in this turn failed.";
+const MAX_REMINDERS = 2;
+
+const ending = (status: Status, answer: string, sources: ReadonlyArray<string> = []): Ending => ({
+  status,
+  answer,
+  sources,
+});
+
+/**
+ * The same page can be written with or without a fragment or a last slash. Sources end up as links,
+ * so "javascript:" and misleading ones such as "https://trusted.com@evil.com" are no pages.
+ */
+const pageKey = (url: string): string | undefined => {
+  const parsed = URL.parse(url);
+  if (!parsed || !isWebUrl(url) || parsed.username || parsed.password) return undefined;
+  return `${parsed.host}${parsed.pathname.replace(/\/$/, "")}${parsed.search}`;
+};
+
+/** Asks Claude for the next step until the run has an ending. */
+const work = Effect.fnUntraced(function* (
+  options: RunOptions,
+  browser: AgentBrowser,
+  spent: { steps: number; dollars: number },
+) {
+  const model = yield* Model;
+  const toolset = new BrowserToolset(browser);
+  const opened = new Set<string | undefined>();
+  const isOpened = (url: string) => {
+    const key = pageKey(url);
+    return key !== undefined && opened.has(key);
+  };
+  const messages: BetaMessageParam[] = [{ role: "user", content: options.goal }];
+  const request: ModelRequest = {
+    max_tokens: 8_000,
+    system: systemPrompt(new Date().toISOString().slice(0, 10)),
+    tools: [webSearch, finishTool, toolset.toJSON()],
+    messages,
+    output_config: { effort: "medium" },
+    cache_control: { type: "ephemeral" },
+    // The API drops old page contents itself. Claude's thinking is only valid while the history we
+    // send stays unchanged, and Haiku costs five times as much above 100,000 tokens.
+    betas: ["context-management-2025-06-27"],
+    context_management: {
+      edits: [
+        {
+          type: "clear_tool_uses_20250919",
+          trigger: { type: "input_tokens", value: 50_000 },
+          keep: { type: "tool_uses", value: 4 },
+          clear_at_least: { type: "input_tokens", value: 15_000 },
+        },
+      ],
+    },
+  };
+
+  const useBrowser = Effect.fnUntraced(function* (call: BetaToolUseBlock) {
+    const result = yield* Effect.tryPromise({
+      try: () => toolset.toolResult(call),
+      catch: (cause) => new ToolCrash({ cause }),
+    });
+    const ok = result.is_error !== true;
+    yield* options.emit({ type: "action", text: describe(call.name, call.input), ok });
+    if (ok) {
+      const tabs = yield* browser.tabs;
+      for (const { url, failed } of tabs) if (!failed) opened.add(pageKey(url));
+      // The page may have sent the browser on, so the address Claude knows counts as well.
+      const { url, tab_id } = call.input as { url?: unknown; tab_id?: unknown };
+      const tab = tabs.find(({ id, active }) => (tab_id ? id === tab_id : active));
+      if (call.name === "navigate" && typeof url === "string" && tab?.failed === false) {
+        opened.add(pageKey(/^https?:/i.test(url) ? url : `https://${url}`));
+      }
+    }
+    return result;
+  });
+
+  /** Lets the visitor see the page. A page that gives no picture must not stop the run. */
+  const show = Effect.gen(function* () {
+    const active = (yield* browser.tabs).find((tab) => tab.active);
+    if (!active?.url.startsWith("http")) return;
+    yield* options.emit({ type: "screen", url: active.url, jpeg: yield* browser.screenshot() });
+  }).pipe(Effect.ignore);
+
+  let reminders = 0;
+  /** Corrects Claude, but not for ever. */
+  const mayRemind = () => {
+    reminders += 1;
+    return reminders <= MAX_REMINDERS;
+  };
+
+  let warned = false;
+  const warnBeforeTheEnd = () => {
+    if (warned || options.maxSteps - spent.steps > 2) return;
+    warned = true;
+    messages.push({
+      role: "system",
+      content: "At most two steps are left. Call finish now with what the opened pages show.",
+    });
+  };
+
+  while (true) {
+    if (spent.steps >= options.maxSteps) {
+      return ending("limit_reached", `The run used all of its ${options.maxSteps} steps.`);
+    }
+    if (spent.dollars >= options.maxDollars) {
+      return ending("limit_reached", "The run used up its budget.");
+    }
+    spent.steps += 1;
+    const reply = yield* model.reply({ ...request, messages: [...messages] });
+    spent.dollars += costOf(model.name, reply.usage);
+    // An empty message is refused by the API, and there is nothing in it to remember.
+    if (reply.content.length > 0) {
+      messages.push({ role: "assistant", content: reply.content as BetaContentBlockParam[] });
+    }
+
+    for (const block of reply.content) {
+      if (block.type === "text" && block.text.trim()) {
+        yield* options.emit({ type: "note", text: block.text.trim() });
+      }
+      if (block.type === "server_tool_use" && block.name === "web_search") {
+        const { query } = block.input as { query?: unknown };
+        yield* options.emit({ type: "search", query: String(query ?? "") });
+      }
+    }
+
+    if (reply.stop_reason === "refusal") {
+      return ending("not_possible", "Claude declined to work on this goal.");
+    }
+    if (reply.stop_reason === "pause_turn") continue;
+    if (reply.stop_reason === "end_turn") {
+      if (!mayRemind()) return ending("error", "The agent stopped without a result.");
+      messages.push({ role: "user", content: "Go on, or call finish to end the run." });
+      warnBeforeTheEnd();
+      continue;
+    }
+    if (reply.stop_reason !== "tool_use") {
+      yield* Effect.logError("Unexpected end of an answer", reply.stop_reason);
+      return ending("error", "Claude's answer was cut off.");
+    }
+
+    const results: BetaToolResultBlockParam[] = [];
+    let failed = false;
+    let usedBrowser = false;
+    for (const call of reply.content) {
+      if (call.type !== "tool_use") continue;
+      const answer = (content: string): BetaToolResultBlockParam => ({
+        type: "tool_result",
+        tool_use_id: call.id,
+        ...(call.toolset_name ? { toolset_name: call.toolset_name } : {}),
+        is_error: true,
+        content,
+      });
+      if (failed) {
+        results.push(answer(SKIPPED));
+      } else if (call.toolset_name) {
+        const result = yield* useBrowser(call);
+        usedBrowser = true;
+        failed = result.is_error === true;
+        results.push(result);
+      } else if (call.name === "finish") {
+        const finish = Schema.decodeUnknownOption(Finish)(call.input);
+        if (finish._tag === "None") {
+          if (!mayRemind()) return ending("error", "The agent gave no usable result.");
+          results.push(answer("Give a status, an answer and a list of sources."));
+          failed = true;
+          continue;
+        }
+        const { status, answer: text, sources } = finish.value;
+        const unopened = sources.filter((source) => !isOpened(source));
+        if (status === "not_possible" || (sources.length > 0 && unopened.length === 0)) {
+          return ending(status, text, status === "met" ? sources : []);
+        }
+        if (!mayRemind()) {
+          return ending(
+            "not_confirmed",
+            sources.length === 0
+              ? "The agent named no page that shows the answer."
+              : "The agent named pages that it did not open.",
+          );
+        }
+        results.push(
+          answer(
+            sources.length === 0
+              ? "A met goal needs at least one source that you opened in this run."
+              : `Not opened in this run: ${unopened.join(", ")}. Open them, or name the pages you did open.`,
+          ),
+        );
+        failed = true;
+      } else {
+        results.push(answer(`There is no tool ${call.name}.`));
+        failed = true;
+      }
+    }
+    messages.push({ role: "user", content: results });
+    // A search asked for together with other tools runs next, and nothing may come before it.
+    const searches = reply.content.filter(({ type }) => type === "server_tool_use").length;
+    const searched = reply.content.filter(({ type }) => type === "web_search_tool_result").length;
+    if (searches === searched) warnBeforeTheEnd();
+    if (usedBrowser) yield* show;
+  }
+});
+
+/** Works towards one goal in a fresh browser. It never fails: every run has exactly one ending. */
+export const runGoal = Effect.fn("runGoal")(function* (options: RunOptions) {
+  const started = Date.now();
+  const spent = { steps: 0, dollars: 0 };
+  const end: Ending = yield* openBrowser(options.proxy).pipe(
+    Effect.flatMap((browser) => work(options, browser, spent)),
+    Effect.scoped,
+    Effect.timeoutOrElse({
+      duration: `${options.maxSeconds} seconds`,
+      orElse: () =>
+        Effect.succeed(
+          ending("limit_reached", `The run took longer than ${options.maxSeconds} seconds.`),
+        ),
+    }),
+    Effect.raceFirst(
+      Effect.as(options.cancelled ?? Effect.never, ending("cancelled", "The run was stopped.")),
+    ),
+    Effect.catchTag("ModelError", ({ message }) => Effect.succeed(ending("error", message))),
+    Effect.catchCause((cause) =>
+      Effect.as(
+        Effect.logError("The run broke down", cause),
+        ending("error", "Something went wrong in the browser."),
+      ),
+    ),
+  );
+  const outcome: Outcome = {
+    ...end,
+    ...spent,
+    seconds: Math.round((Date.now() - started) / 1000),
+  };
+  yield* options.emit({ type: "ended", outcome });
+  return outcome;
+});
