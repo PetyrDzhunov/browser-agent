@@ -13,10 +13,11 @@ A visitor types a goal in plain language. The agent opens a real browser, moves 
 | Language | TypeScript, strict, with [Effect](https://effect.website) for the application code | Typed errors, cancellation, resource cleanup and testable services |
 | Browser | Playwright with Chromium, wrapped in an Effect service | Request interception, tests and an official Docker image |
 | Model | Claude through the official SDK's browser toolset | The SDK supplies the tool definitions, URL policy hook and tool loop; we write the driver. The toolset is in beta, so the SDK version is pinned and only one thin adapter depends on it |
+| Finding pages | Claude's web search tool, then the browser | Search engines refuse browsers on cloud servers. Each search costs about $0.01, so searches per run are limited |
 | Model name | Set by an environment variable | Compare a cheap and a stronger model on the same goals before choosing |
 | Permissions | Search and read public pages only | No logins, purchases, uploads or downloads |
 | Who pays | Owner's API key, with a small daily limit | Visitors can try it without signing up |
-| Hosting | Render web service, Docker, free plan | Chromium needs system packages. The free plan has 512 MB of memory, which may be too little, so this is measured first |
+| Hosting | Render web service, Docker, free plan | Chromium needs system packages. Chromium peaked at 260 MB of the free plan's 512 MB ([test](RENDER_TEST.md)) |
 
 ## How it works
 
